@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+httpx
+numpy
+scipy
+sqlalchemy
+africastalking
+streamlit
+streamlit-folium
+psycopg[binary]
+gunicorn
