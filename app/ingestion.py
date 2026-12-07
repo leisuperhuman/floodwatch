@@ -1,96 +1,112 @@
-import datetime as dt
-
+import time
 import httpx
 import numpy as np
+from datetime import datetime, timedelta, timezone
 
-ARCHIVE = "https://archive-api.open-meteo.com/v1/archive"
-FORECAST = "https://api.open-meteo.com/v1/forecast"
-
-
-def _clean(values):
-    return [0.0 if v is None else float(v) for v in values]
+# --- Caching Configuration ---
+_TTL_SECONDS = 3600  # Cache live data for 1 hour
+_raw_cache = {}  # Stores (timestamp, result_tuple) per catchment
 
 
-def _last_valid(values):
-    return next((v for v in reversed(values) if v is not None), None)
+async def catchment_raw(c):
+    """Cached wrapper around the live fetcher.
+
+    - Serves fresh in-memory data if fetched < 1h ago (zero API calls).
+    - On a 429 rate-limit, falls back to the last known-good data
+      instead of crashing, so the engine degrades gracefully.
+    """
+    key = c.get("id") or c.get("name_en")
+    now = time.time()
+    entry = _raw_cache.get(key)
+
+    # 1. Fresh cache hit -> return it immediately
+    if entry and (now - entry[0]) < _TTL_SECONDS:
+        return entry[1]
+
+    # 2. Cache miss or stale -> fetch live data
+    try:
+        result = await _catchment_raw_uncached(c)
+        _raw_cache[key] = (now, result)
+        return result
+    except httpx.HTTPStatusError as e:
+        # 3. Rate-limited but we have old data -> serve the stale data
+        if e.response.status_code == 429 and entry:
+            print(f"[CACHE] Serving stale data for {key} due to 429 rate limit.")
+            return entry[1]
+        raise
 
 
-async def fetch_history(lat: float, lon: float):
-    """~10 years of daily rainfall AND root-zone soil moisture (same ERA5 layer).
-    Returns (dates, rain_mm, soil_m3m3)."""
-    end = dt.date.today() - dt.timedelta(days=5)
-    start = dt.date(2016, 1, 1)
-    params = dict(
-        latitude=lat,
-        longitude=lon,
-        start_date=start.isoformat(),
-        end_date=end.isoformat(),
-        daily="precipitation_sum,soil_moisture_7_to_28cm_mean",
-        timezone="UTC",
-    )
-    async with httpx.AsyncClient(timeout=60) as client:
-        r = await client.get(ARCHIVE, params=params)
-        r.raise_for_status()
-        daily = r.json()["daily"]
+async def _catchment_raw_uncached(c):
+    """The original live data fetcher (renamed to avoid direct calls)."""
+    lat, lon = c["lat"], c["lon"]
 
-    rain = _clean(daily["precipitation_sum"])
-    soil_raw = daily.get("soil_moisture_7_to_28cm_mean") or []
-    soil = [None if v is None else float(v) for v in soil_raw]
-    if len(soil) != len(rain):                      # defensive: align lengths
-        soil = [None] * len(rain)
-    return daily["time"], rain, soil
+    # Fetch both datasets concurrently
+    archive_data, forecast_data = await fetch_archive(lat, lon), fetch_forecast(lat, lon)
 
+    # 1. Process Historical Archive (10 years)
+    daily = archive_data.get("daily", {})
+    hourly = archive_data.get("hourly", {})
 
-async def fetch_forecast(lat: float, lon: float):
-    """14-day daily rain forecast + root-zone soil moisture series."""
-    params = dict(
-        latitude=lat,
-        longitude=lon,
-        daily="precipitation_sum",
-        hourly="soil_moisture_9_to_27cm",
-        forecast_days=14,
-        timezone="UTC",
-    )
-    async with httpx.AsyncClient(timeout=30) as client:
-        r = await client.get(FORECAST, params=params)
-        r.raise_for_status()
-        j = r.json()
-    rain = _clean(j["daily"]["precipitation_sum"])
-    soil = [v for v in j["hourly"]["soil_moisture_9_to_27cm"] if v is not None]
-    return rain, soil
+    dates = daily.get("time", [])
+    hist_rain = np.array(daily.get("precipitation_sum", [0] * len(dates)), dtype=float)
+    # Replace NaNs with 0 for safety
+    hist_rain = np.nan_to_num(hist_rain, nan=0.0)
+
+    soil_hist = np.array(hourly.get("soil_moisture_7_to_28cm_mean", [0] * len(dates) * 24), dtype=float)
+    soil_hist = np.nan_to_num(soil_hist, nan=0.3)  # Default to average soil moisture
+
+    # 2. Process 14-Day Forecast
+    f_daily = forecast_data.get("daily", {})
+    f_hourly = forecast_data.get("hourly", {})
+
+    rain14 = np.array(f_daily.get("precipitation_sum", [0] * 14), dtype=float)
+    rain14 = np.nan_to_num(rain14, nan=0.0)
+
+    # Get current soil moisture (first value of forecast hourly)
+    soil_now = float(f_hourly.get("soil_moisture_9_to_27cm", [0.3])[0])
+    if np.isnan(soil_now): soil_now = 0.3
+
+    return dates, hist_rain, soil_hist, rain14, soil_now
 
 
-async def catchment_raw(c: dict):
-    """Raw layers for the engine: (dates, hist, soil_hist, rain14, soil_now).
-    soil_now = latest archive value (same layer as history => comparable)."""
-    dates, hist, soil_hist = await fetch_history(c["lat"], c["lon"])
-    rain14, soil_fc = await fetch_forecast(c["lat"], c["lon"])
-    soil_now = _last_valid(soil_hist)
-    if soil_now is None and soil_fc:
-        soil_now = soil_fc[0]
-    return dates, hist, soil_hist, rain14, soil_now
-
-
-async def catchment_data(c: dict) -> dict:
-    """Raw-data summary for the /data endpoint."""
-    dates, hist, soil_hist = await fetch_history(c["lat"], c["lon"])
-    rain14, soil = await fetch_forecast(c["lat"], c["lon"])
-    years = len(hist) / 365.25
-    soil_now = _last_valid(soil_hist)
-    return {
-        "catchment": c,
-        "history": {
-            "days": len(hist),
-            "years": round(years, 1),
-            "mean_annual_mm": round(sum(hist) / years, 1) if years else None,
-        },
-        "forecast": {
-            "rain_7d_mm": round(sum(rain14[:7]), 1),
-            "rain_14d_mm": round(sum(rain14), 1),
-            "daily_mm": rain14,
-        },
-        "soil": {
-            "now_m3m3": round(soil_now, 4) if soil_now is not None else None,
-            "mean_7d_m3m3": round(float(np.mean(soil[:168])), 4) if len(soil) >= 168 else None,
-        },
+async def fetch_archive(lat, lon):
+    """Fetches 10-year historical data from Open-Meteo Archive API."""
+    url = "https://archive-api.open-meteo.com/v1/archive"
+    params = {
+        "latitude": lat,
+        "longitude": lon,
+        "start_date": "2016-01-01",
+        "end_date": "2026-12-02",  # Adjust end date dynamically if needed
+        "daily": "precipitation_sum",
+        "hourly": "soil_moisture_7_to_28cm_mean",
+        "timezone": "UTC"
     }
+    async with httpx.AsyncClient() as client:
+        r = await client.get(url, params=params, timeout=15.0)
+        r.raise_for_status()
+        return r.json()
+
+
+async def fetch_forecast(lat, lon):
+    """Fetches 14-day forecast from Open-Meteo Forecast API."""
+    url = "https://api.open-meteo.com/v1/forecast"
+    params = {
+        "latitude": lat,
+        "longitude": lon,
+        "daily": "precipitation_sum",
+        "hourly": "soil_moisture_9_to_27cm",
+        "forecast_days": 14,
+        "timezone": "UTC"
+    }
+    async with httpx.AsyncClient() as client:
+        r = await client.get(url, params=params, timeout=15.0)
+        r.raise_for_status()
+        return r.json()
+
+
+async def catchment_data(c):
+    """Returns raw JSON data for the /data/{id} endpoint."""
+    lat, lon = c["lat"], c["lon"]
+    archive = await fetch_archive(lat, lon)
+    forecast = await fetch_forecast(lat, lon)
+    return {"archive": archive, "forecast": forecast}
