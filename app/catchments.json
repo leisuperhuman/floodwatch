@@ -1,0 +1,9 @@
+{
+  "catchments": [
+    {"id": "zomba_plain", "name_en": "Zomba Plain", "name_ny": "Zomba", "lat": -15.38, "lon": 35.33, "lowland": 0.8, "river": 0.6},
+    {"id": "mangochi", "name_en": "Mangochi Lakeshore", "name_ny": "Mangochi", "lat": -14.48, "lon": 35.26, "lowland": 0.7, "river": 0.5},
+    {"id": "phalombe_plain", "name_en": "Phalombe Plain", "name_ny": "Phalombe", "lat": -15.77, "lon": 35.65, "lowland": 0.9, "river": 0.7},
+    {"id": "dowa", "name_en": "Dowa Plains", "name_ny": "Dowa", "lat": -13.65, "lon": 33.93, "lowland": 0.6, "river": 0.4},
+    {"id": "lilongwe_west", "name_en": "Lilongwe West", "name_ny": "Lilongwe West", "lat": -13.98, "lon": 33.62, "lowland": 0.5, "river": 0.4}
+  ]
+}
