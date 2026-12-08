@@ -21,7 +21,8 @@ st.markdown("""
 
 
 # --- DATA FETCHING ---
-@st.cache_data(ttl=3600)  # Cache catchment list for 1 hour
+# CHANGE: ttl=60 means it checks for new data every 60 seconds
+@st.cache_data(ttl=60)
 def get_catchments():
     try:
         res = requests.get(f"{API_URL}/catchments", timeout=10)
@@ -32,10 +33,11 @@ def get_catchments():
         return []
 
 
-@st.cache_data(ttl=600)  # Cache risk data for 10 minutes
+@st.cache_data(ttl=60)  # CHANGE: Check for new risk data every 60 seconds
 def get_risk(catchment_id):
     try:
-        res = requests.get(f"{API_URL}/risk/{catchment_id}", timeout=30)
+        # We add a random number to the URL to force Streamlit to bypass its own cache if needed
+        res = requests.get(f"{API_URL}/risk/{catchment_id}?t={__import__('time').time()}", timeout=30)
         res.raise_for_status()
         return res.json()
     except Exception as e:
