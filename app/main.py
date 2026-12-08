@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -64,10 +64,18 @@ def list_catchments():
 
 
 @app.get("/risk/{catchment_id}")
-async def get_risk(catchment_id: str):
+async def get_risk(catchment_id: str, refresh: bool = Query(False)):
     c = get_catchment(catchment_id)
     if not c:
         raise HTTPException(status_code=404, detail="Catchment not found")
+
+    # THE FIX: If refresh=true, clear the cache for this catchment
+    if refresh:
+        from app.ingestion import _raw_cache
+        key = c.get("id") or c.get("name_en")
+        if key in _raw_cache:
+            del _raw_cache[key]
+            print(f"🧹 Cache cleared for {key} - forcing fresh data fetch")
 
     raw = await catchment_raw(c)
 

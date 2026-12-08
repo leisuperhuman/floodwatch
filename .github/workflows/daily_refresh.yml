@@ -26,8 +26,8 @@ jobs:
           
           for id in $CATCHMENTS; do
             echo "Refreshing $id..."
-            # Hit the risk endpoint to force the server to fetch and cache new data
-            curl -s https://floodwatch-wnnd.onrender.com/risk/$id > /dev/null
+            # Add ?refresh=true to force the server to ignore the cache
+            curl -s "https://floodwatch-wnnd.onrender.com/risk/$id?refresh=true" > /dev/null
             sleep 5 # Wait 5 seconds between requests to avoid rate limits
           done
           
