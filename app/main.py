@@ -1,13 +1,12 @@
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from sqlalchemy import text
 
 from app.config import CATCHMENTS
-from app.ingestion import catchment_raw
-from app.engine import compute_risk
 from app.db import SessionLocal, Farmer, normalize_phone, valid_phone
 
 
@@ -26,7 +25,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Flood Watch API", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="Flood Watch API", version="2.0.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -43,6 +42,8 @@ class FarmerRegister(BaseModel):
     catchment_id: str
     crops: Optional[str] = None
 
+
+# --- Endpoints ---
 
 @app.get("/health")
 def health_check():
@@ -64,33 +65,61 @@ def list_catchments():
 
 
 @app.get("/risk/{catchment_id}")
-async def get_risk(catchment_id: str, refresh: bool = Query(False)):
+async def risk(catchment_id: str):
+    """
+    Reads pre-calculated risk data from the Neon database.
+    The data is populated by the GitHub Action 'Daily Risk Refresh'.
+    """
     c = get_catchment(catchment_id)
     if not c:
         raise HTTPException(status_code=404, detail="Catchment not found")
 
-    # THE FIX: If refresh=true, clear the cache for this catchment
-    if refresh:
-        from app.ingestion import _raw_cache
-        key = c.get("id") or c.get("name_en")
-        if key in _raw_cache:
-            del _raw_cache[key]
-            print(f"🧹 Cache cleared for {key} - forcing fresh data fetch")
-
-    raw = await catchment_raw(c)
-
-    # Defensive unpacking: handles both old (5 items) and new (6 items) ingestion
-    if len(raw) == 6:
-        dates, hist, soil_hist, rain14, soil_now, is_mock = raw
-    else:
-        dates, hist, soil_hist, rain14, soil_now = raw
-        is_mock = False
-
-    # Defensive call: handles both old and new engine signatures
+    db = SessionLocal()
     try:
-        return compute_risk(c, dates, hist, soil_hist, rain14, soil_now, is_mock_data=is_mock)
-    except TypeError:
-        return compute_risk(c, dates, hist, soil_hist, rain14, soil_now)
+        # Query the risk_cache table created by the GitHub Action script
+        row = db.execute(
+            text("SELECT score, level, rain7, soil, updated_at FROM risk_cache WHERE catchment_id = :id"),
+            {"id": catchment_id}
+        ).fetchone()
+    except Exception as e:
+        # If the table doesn't exist yet or DB is down, return a safe fallback
+        return {
+            "overall_level": "unknown",
+            "overall_color": "grey",
+            "data_status": "db_error",
+            "message": f"Database query failed: {str(e)}. Has the scheduler run yet?"
+        }
+    finally:
+        db.close()
+
+    # If the scheduler hasn't run yet, there will be no row for this catchment
+    if not row:
+        return {
+            "overall_level": "unknown",
+            "overall_color": "grey",
+            "data_status": "waiting_for_scheduler",
+            "message": "The daily scheduler hasn't populated data for this catchment yet."
+        }
+
+    # Map the level to a color for the dashboard
+    level = row[1]
+    color = "green" if level == "low" else ("orange" if level == "moderate" else "red")
+
+    # Return the data in the format the Streamlit dashboard expects
+    return {
+        "horizon_7d": {
+            "river_flood": {"score": row[0], "level": level, "color": color},
+            "waterlogging": {"score": row[0], "level": level, "color": color}
+        },
+        "overall_level": level,
+        "overall_color": color,
+        "drivers": {
+            "rain_7d_mm": row[2],
+            "soil_now_m3m3": row[3]
+        },
+        "data_status": "live_from_db",
+        "updated_at": str(row[4]),
+    }
 
 
 @app.post("/farmers", status_code=201)
