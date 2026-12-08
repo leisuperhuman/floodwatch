@@ -1,0 +1,34 @@
+name: Daily Risk Refresh
+
+# Trigger: Every day at 04:00 UTC (which is 06:00 CAT in Malawi)
+# Also allows manual triggering from the GitHub Actions tab
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+jobs:
+  refresh-data:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake up the API
+        run: |
+          echo "Waking up Render server..."
+          curl -s https://floodwatch-wnnd.onrender.com/health
+          sleep 10 # Wait for server to boot
+
+      - name: Refresh all catchments
+        run: |
+          echo "Fetching fresh risk data for all catchments..."
+          
+          # List of catchment IDs (add more here as you add them to config.py)
+          CATCHMENTS="zomba_plain dowa_plains lilongwe_west"
+          
+          for id in $CATCHMENTS; do
+            echo "Refreshing $id..."
+            # Hit the risk endpoint to force the server to fetch and cache new data
+            curl -s https://floodwatch-wnnd.onrender.com/risk/$id > /dev/null
+            sleep 5 # Wait 5 seconds between requests to avoid rate limits
+          done
+          
+          echo "Refresh complete!"
