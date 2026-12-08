@@ -9,3 +9,5 @@ streamlit
 streamlit-folium
 psycopg[binary]
 gunicorn
+requests
+folium

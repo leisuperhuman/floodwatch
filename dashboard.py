@@ -1,100 +1,118 @@
-import asyncio
-
-import folium
 import streamlit as st
+import requests
+import folium
 from streamlit_folium import st_folium
 
-from app.config import CATCHMENTS
-from app.ingestion import catchment_raw
-from app.engine import compute_risk, COLOR
-from app.advisory import build_advisory
+# --- CONFIGURATION ---
+API_URL = "https://floodwatch-wnnd.onrender.com"
+st.set_page_config(page_title="Flood Watch AEDO Dashboard", layout="wide", page_icon="🌊")
 
-st.set_page_config(page_title="Flood Watch — AEDO Dashboard", layout="wide")
-
-HEX = {"green": "#22c55e", "yellow": "#eab308", "orange": "#f97316", "red": "#ef4444"}
-LABEL = {"low": "🟢 Low", "moderate": "🟡 Moderate",
-         "high": "🟠 High", "severe": "🔴 Severe"}
-
-
-@st.cache_data(ttl=3600, show_spinner="Fetching live hydrological data...")
-def load_all():
-    """Compute risk + advisory for every pilot catchment (cached 1 hour)."""
-    out = []
-    for c in CATCHMENTS:
-        dates, hist, soil_hist, rain14, soil_now = asyncio.run(
-            catchment_raw(c))
-        risk = compute_risk(c, dates, hist, soil_hist, rain14, soil_now)
-        adv = build_advisory(c, risk)
-        out.append((c, risk, adv))
-    return out
+# --- STYLING ---
+st.markdown("""
+    <style>
+    .big-font { font-size:20px !important; font-weight: bold; }
+    .risk-low { color: green; }
+    .risk-moderate { color: orange; }
+    .risk-high { color: darkorange; }
+    .risk-severe { color: red; }
+    .risk-unknown { color: grey; }
+    </style>
+""", unsafe_allow_html=True)
 
 
-st.title("🌊 Flood Watch — AEDO Operations Dashboard")
-st.caption("Live multi-layer hydrological risk for Malawi pilot catchments · "
-           "Updated daily · Sources: Open-Meteo / ERA5")
+# --- DATA FETCHING ---
+@st.cache_data(ttl=3600)  # Cache catchment list for 1 hour
+def get_catchments():
+    try:
+        res = requests.get(f"{API_URL}/catchments", timeout=10)
+        res.raise_for_status()
+        return res.json()
+    except Exception as e:
+        st.error(f"Failed to connect to API: {e}")
+        return []
 
-if st.sidebar.button("🔄 Refresh data"):
-    st.cache_data.clear()
 
-data = load_all()
+@st.cache_data(ttl=600)  # Cache risk data for 10 minutes
+def get_risk(catchment_id):
+    try:
+        res = requests.get(f"{API_URL}/risk/{catchment_id}", timeout=30)
+        res.raise_for_status()
+        return res.json()
+    except Exception as e:
+        return {"error": str(e)}
 
-# --- Header stats ---
-alerts = [x for x in data if x[1]["overall_level"] in ("high", "severe")]
-c1, c2, c3 = st.columns(3)
-c1.metric("Catchments monitored", len(data))
-c2.metric("Areas at HIGH+ risk", len(alerts))
-c3.metric("Registered farmers", "see /farmers")
 
-# --- Map ---
-st.subheader("Risk Map")
-# Use OpenStreetMap tiles (free, no API key required)
-m = folium.Map(location=[-14.0, 34.0], zoom_start=6, tiles="OpenStreetMap")
-for c, risk, adv in data:
-    color = HEX[risk["overall_color"]]
-    popup = (
-        f"<b>{c['name_en']}</b><br>"
-        f"Overall: <b>{LABEL[risk['overall_level']]}</b><br>"
-        f"7d — River: {risk['horizon_7d']['river_flood']['score']} "
-        f"({risk['horizon_7d']['river_flood']['level']})<br>"
-        f"7d — Waterlogging: {risk['horizon_7d']['waterlogging']['score']} "
-        f"({risk['horizon_7d']['waterlogging']['level']})<br>"
-        f"14d — River: {risk['horizon_14d']['river_flood']['score']}<br>"
-        f"14d — Waterlogging: {risk['horizon_14d']['waterlogging']['score']}<br>"
-        f"Rain 7d: {risk['drivers']['rain_7d_mm']} mm "
-        f"(pct {risk['drivers']['rain_7d_percentile']})"
-    )
-    folium.CircleMarker(
-        location=[c["lat"], c["lon"]], radius=16,
-        color=color, fill=True, fill_color=color, fill_opacity=0.75,
-        popup=folium.Popup(popup, max_width=320),
-    ).add_to(m)
-st_folium(m, width=720, height=480)
+# --- MAIN APP ---
+st.title("🌊 Flood Watch: AEDO Dashboard")
+st.markdown("Live hydrological risk monitoring for Malawi pilot catchments.")
 
-# --- Table ---
-st.subheader("Detailed Scores")
-rows = []
-for c, risk, adv in data:
-    rows.append({
-        "Catchment": c["name_en"],
-        "Overall": LABEL[risk["overall_level"]],
-        "River 7d": risk["horizon_7d"]["river_flood"]["score"],
-        "Water 7d": risk["horizon_7d"]["waterlogging"]["score"],
-        "River 14d": risk["horizon_14d"]["river_flood"]["score"],
-        "Water 14d": risk["horizon_14d"]["waterlogging"]["score"],
-        "Rain 7d (mm)": risk["drivers"]["rain_7d_mm"],
-        "Rain pct": risk["drivers"]["rain_7d_percentile"],
-        "Soil pct": risk["drivers"]["soil_percentile"],
-        "Alerts?": "YES" if adv["active_hazards_7d"] or adv["prep_hazards_14d"] else "no",
-    })
-st.dataframe(rows, width='stretch')
+catchments = get_catchments()
 
-# --- Per-catchment advisory preview ---
-st.subheader("Outbound Alert Preview")
-names = [c["name_en"] for c, _, _ in data]
-sel = st.selectbox("Select catchment", names)
-idx = names.index(sel)
-_, _, adv = data[idx]
-st.write("**Chichewa SMS:**", adv["sms"]["ny"])
-st.write("**English SMS:**", adv["sms"]["en"])
-st.write("Active hazards (7d):", adv["active_hazards_7d"] or "none")
-st.write("Prep hazards (14d):", adv["prep_hazards_14d"] or "none")
+if not catchments:
+    st.stop()
+
+# Sidebar for selection
+st.sidebar.header("Catchment Selection")
+selected_id = st.sidebar.selectbox(
+    "Select a Catchment",
+    [c['id'] for c in catchments],
+    format_func=lambda x: next((c['name'] for c in catchments if c['id'] == x), x)
+)
+
+if selected_id:
+    with st.spinner("Fetching live risk data..."):
+        risk = get_risk(selected_id)
+
+    if "error" in risk:
+        st.error(f"Error fetching risk data: {risk['error']}")
+    else:
+        # Extract data
+        overall_level = risk.get("overall_level", "unknown").upper()
+        overall_color = risk.get("overall_color", "grey")
+        drivers = risk.get("drivers", {})
+        h7d = risk.get("horizon_7d", {})
+
+        # Map the selected catchment
+        selected_c = next((c for c in catchments if c['id'] == selected_id), None)
+
+        # --- TOP ROW: METRICS ---
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+            st.metric(label="Overall Risk Level", value=overall_level, delta=None)
+            st.markdown(f"<h3 style='color:{overall_color}'>● {overall_level}</h3>", unsafe_allow_html=True)
+
+        with col2:
+            st.metric(label="7-Day Rainfall", value=f"{drivers.get('rain_7d_mm', 0)} mm")
+
+        with col3:
+            st.metric(label="Current Soil Moisture", value=f"{drivers.get('soil_now_m3m3', 0)} m³/m³")
+
+        st.markdown("---")
+
+        # --- MIDDLE ROW: MAP & DETAILS ---
+        col_map, col_details = st.columns([2, 1])
+
+        with col_map:
+            st.subheader("Catchment Location")
+            if selected_c:
+                m = folium.Map(location=[selected_c['lat'], selected_c['lon']], zoom_start=10, tiles="OpenStreetMap")
+                folium.Marker(
+                    [selected_c['lat'], selected_c['lon']],
+                    popup=f"{selected_c['name']} ({overall_level} Risk)",
+                    icon=folium.Icon(color=overall_color if overall_color != 'grey' else 'gray', icon='info-sign')
+                ).add_to(m)
+                st_folium(m, width=700, height=400)
+
+        with col_details:
+            st.subheader("7-Day Horizon Details")
+            rf = h7d.get("river_flood", {})
+            wl = h7d.get("waterlogging", {})
+
+            st.write(f"**River Flood Risk:** {rf.get('level', 'N/A').upper()} (Score: {rf.get('score', 0)})")
+            st.write(f"**Waterlogging Risk:** {wl.get('level', 'N/A').upper()} (Score: {wl.get('score', 0)})")
+
+            st.markdown("---")
+            st.caption(f"Data Status: {risk.get('data_status', 'unknown')}")
+            if risk.get('data_status') == 'fallback':
+                st.warning("⚠️ Live weather data is currently unavailable. Showing safe fallback status.")
