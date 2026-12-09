@@ -4,11 +4,10 @@ import requests
 username = os.environ.get("AT_USERNAME")
 api_key = os.environ.get("AT_API_KEY")
 
-print(f"🔑 Username loaded: {bool(username)}")
-print(f"🔑 API Key loaded: {bool(api_key)}")
-print(f"🔑 key prefix: {api_key[:6] if api_key else 'NONE'}... length: {len(api_key) if api_key else 0}")
+# DEBUG: Print the EXACT username with quotes to reveal hidden spaces
+print(f"🔑 Username is: '{username}'")
+print(f"🔑 Key length: {len(api_key)}")
 
-# >>> SANDBOX URL (matches your 'sandbox' username + sandbox key) <<<
 url = "https://api.sandbox.africastalking.com/version1/messaging"
 
 headers = {
