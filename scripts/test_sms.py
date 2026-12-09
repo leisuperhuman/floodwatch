@@ -4,11 +4,13 @@ import requests
 username = os.environ.get("AT_USERNAME")
 api_key = os.environ.get("AT_API_KEY")
 
-# Debug: Check if secrets are actually loaded (prints length, not the key)
-print(f"🔑 Username loaded: {len(username) > 0 if username else False}")
-print(f"🔑 API Key loaded: {len(api_key) > 0 if api_key else False}")
+print(f"🔑 Username loaded: {bool(username)}")
+print(f"🔑 API Key loaded: {bool(api_key)}")
+print(f"🔑 key prefix: {api_key[:6] if api_key else 'NONE'}... length: {len(api_key) if api_key else 0}")
 
-url = "https://api.africastalking.com/version1/messaging"
+# >>> SANDBOX URL (matches your 'sandbox' username + sandbox key) <<<
+url = "https://api.sandbox.africastalking.com/version1/messaging"
+
 headers = {
     "ApiKey": api_key,
     "Content-Type": "application/x-www-form-urlencoded",
@@ -20,7 +22,7 @@ data = {
     "message": "Flood Watch Test: System working! 🌊"
 }
 
-print("📡 Sending request...")
+print("📡 Sending request to SANDBOX...")
 response = requests.post(url, headers=headers, data=data)
 
 print(f"Status Code: {response.status_code}")
