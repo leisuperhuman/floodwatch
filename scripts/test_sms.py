@@ -4,10 +4,7 @@ import requests
 username = os.environ.get("AT_USERNAME")
 api_key = os.environ.get("AT_API_KEY")
 
-# DEBUG: Print the EXACT username with quotes to reveal hidden spaces
-print(f"🔑 Username is: '{username}'")
-print(f"🔑 Key length: {len(api_key)}")
-
+# We are using the Sandbox URL
 url = "https://api.sandbox.africastalking.com/version1/messaging"
 
 headers = {
@@ -15,10 +12,11 @@ headers = {
     "Content-Type": "application/x-www-form-urlencoded",
     "Accept": "application/json"
 }
+
 data = {
     "username": username,
-    "to": "+265990252025",
-    "message": "Flood Watch Test: System working! 🌊"
+    "to": "+265885312389",  # Your new test number
+    "message": "FLOOD WATCH TEST: This is a test alert from the Flood Watch system. Your phone is successfully registered for emergency flood warnings. 🌊🛡️"
 }
 
 print("📡 Sending request to SANDBOX...")
