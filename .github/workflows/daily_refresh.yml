@@ -1,4 +1,4 @@
-name: Daily Risk Refresh
+name: Daily Risk Refresh & Alerts
 
 on:
   schedule:
@@ -16,10 +16,18 @@ jobs:
           python-version: '3.11'
 
       - name: Install deps
-        run: pip install httpx numpy psycopg[binary]
+        run: pip install httpx numpy psycopg[binary] africastalking
 
       - name: Fetch, compute, and store in Neon
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
           python scripts/refresh_risk.py
+
+      - name: Send SMS Alerts for High Risk
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          AT_USERNAME: ${{ secrets.AT_USERNAME }}
+          AT_API_KEY: ${{ secrets.AT_API_KEY }}
+        run: |
+          python scripts/send_alerts.py
