@@ -19,6 +19,7 @@ ADVICE = {
         "select_area": "Select Your Area",
         "checking": "Checking safety...",
         "no_data": "We are currently checking the weather. Please check back in a few minutes.",
+        "api_sleeping": "The server is waking up from sleep. Please wait 30 seconds and refresh the page.",
         "levels": {
             "low": "✅ LOW RISK - You are safe.",
             "moderate": "⚠️ MODERATE RISK - Be careful.",
@@ -40,6 +41,7 @@ ADVICE = {
         "select_area": "Sankhani Dera Lanu",
         "checking": "Tikuyang'ana chitetezo...",
         "no_data": "Tikuyang'ana nyengo. Chonde bwerani pambuyo pake.",
+        "api_sleeping": "Seva ikudzuka. Chonde dikirani masekondi 30 ndipo bwezeretsani tsamba.",
         "levels": {
             "low": "✅ NGOZI YOCHITA - Muli bwino.",
             "moderate": "⚠️ NGOZI YAKULU - Samalani.",
@@ -62,17 +64,23 @@ ADVICE = {
 @st.cache_data(ttl=300)  # Refresh every 5 minutes
 def get_catchments():
     try:
-        return requests.get(f"{API_URL}/catchments", timeout=10).json()
-    except:
+        # Increased timeout to 60s to allow Render free tier to wake up
+        response = requests.get(f"{API_URL}/catchments", timeout=60)
+        response.raise_for_status()
+        return response.json()
+    except requests.exceptions.RequestException:
         return []
 
 
 @st.cache_data(ttl=300)
 def get_risk(catchment_id):
     try:
-        return requests.get(f"{API_URL}/risk/{catchment_id}", timeout=10).json()
-    except:
-        return {"overall_level": "unknown"}
+        # Increased timeout to 60s
+        response = requests.get(f"{API_URL}/risk/{catchment_id}", timeout=60)
+        response.raise_for_status()
+        return response.json()
+    except requests.exceptions.RequestException:
+        return {"overall_level": "unknown", "data_status": "api_sleeping"}
 
 
 # --- MAIN APP ---
@@ -86,7 +94,7 @@ st.markdown("---")
 
 catchments = get_catchments()
 if not catchments:
-    st.error("Cannot connect to server.")
+    st.error("Cannot connect to server. If the API is sleeping, please wait 1 minute and refresh the page.")
     st.stop()
 
 selected_id = st.selectbox(t["select_area"], [c['id'] for c in catchments],
@@ -99,7 +107,9 @@ if selected_id:
     level = risk.get("overall_level", "unknown")
     data_status = risk.get("data_status", "unknown")
 
-    if data_status in ["db_error", "waiting_for_scheduler"]:
+    if data_status == "api_sleeping":
+        st.warning(t["api_sleeping"])
+    elif data_status in ["db_error", "waiting_for_scheduler"]:
         st.warning(t["no_data"])
     else:
         # Big Status Box
