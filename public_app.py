@@ -33,9 +33,14 @@ ADVICE = {
             "high": "Flood risk is high! Move livestock to higher ground. Prepare to evacuate if water rises.",
             "severe": "EMERGENCY: Severe flooding expected. Move your family and animals to high ground immediately. Follow local authority instructions.",
             "unknown": "Our weather sensors are currently updating. Please wait."
+        },
+        "metrics": {
+            "past_rain": "Rain (Last 7 Days)",
+            "future_rain": "Expected Rain (Next 3 Days)",
+            "soil": "Soil Wetness"
         }
     },
-    "ny": {  # Chichewa
+    "ny": {
         "title": "🛡️ Flood Watch: Kodi Ndili Bwino?",
         "subtitle": "Dziwani ngati kuli ngozi ya madzi m'dera lanu.",
         "select_area": "Sankhani Dera Lanu",
@@ -55,16 +60,20 @@ ADVICE = {
             "high": "Pali ngozi ya madzi! Sonkhanitsani ziweto kupita pamalo okwera. Konzekerani kuthawa ngati madzi akwera.",
             "severe": "MWADZIDZIDZI: Madzi akubwera! Thawani ndi banja lanu ndi ziweto kupita pamalo okwera tsopano.",
             "unknown": "Makina athu akuyang'ana nyengo. Chonde dikirani."
+        },
+        "metrics": {
+            "past_rain": "Mvula (Masiku 7 apitawo)",
+            "future_rain": "Mvula Yoyembekezeka (Masiku 3 akubwerawa)",
+            "soil": "Kuthwa kwa Dothi"
         }
     }
 }
 
 
 # --- DATA FETCHING ---
-@st.cache_data(ttl=300)  # Refresh every 5 minutes
+@st.cache_data(ttl=300)
 def get_catchments():
     try:
-        # Increased timeout to 60s to allow Render free tier to wake up
         response = requests.get(f"{API_URL}/catchments", timeout=60)
         response.raise_for_status()
         return response.json()
@@ -75,7 +84,6 @@ def get_catchments():
 @st.cache_data(ttl=300)
 def get_risk(catchment_id):
     try:
-        # Increased timeout to 60s
         response = requests.get(f"{API_URL}/risk/{catchment_id}", timeout=60)
         response.raise_for_status()
         return response.json()
@@ -112,11 +120,9 @@ if selected_id:
     elif data_status in ["db_error", "waiting_for_scheduler"]:
         st.warning(t["no_data"])
     else:
-        # Big Status Box
         status_text = t["levels"].get(level, t["levels"]["unknown"])
         advice_text = t["advice"].get(level, t["advice"]["unknown"])
 
-        # Color coding
         if level == "low":
             color = "green"
         elif level == "moderate":
@@ -136,12 +142,15 @@ if selected_id:
         st.subheader("What should I do? / Ndi chiyani ndichite?")
         st.write(advice_text)
 
-        # Simple metrics for context
-        col1, col2 = st.columns(2)
+        # --- UPDATED METRICS SECTION (3 Columns) ---
         drivers = risk.get("drivers", {})
+        col1, col2, col3 = st.columns(3)
         with col1:
-            st.metric("Rain (7 Days)", f"{drivers.get('rain_7d_mm', 0)} mm")
+            st.metric(t["metrics"]["past_rain"], f"{drivers.get('rain_7d_mm', 0)} mm")
         with col2:
-            st.metric("Soil Wetness", f"{drivers.get('soil_now_m3m3', 0)} m³/m³")
+            # Display the new forecast data!
+            st.metric(t["metrics"]["future_rain"], f"{drivers.get('forecast_rain_3d', 0)} mm")
+        with col3:
+            st.metric(t["metrics"]["soil"], f"{drivers.get('soil_now_m3m3', 0)} m³/m³")
 
         st.caption(f"Last updated: {risk.get('updated_at', 'Recently')}")
