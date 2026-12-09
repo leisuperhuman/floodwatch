@@ -1,0 +1,21 @@
+name: Test SMS
+
+on:
+  workflow_dispatch: # Allows manual trigger
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install AfricasTalking
+        run: pip install africastalking
+      - name: Send Test SMS
+        env:
+          AT_USERNAME: ${{ secrets.AT_USERNAME }}
+          AT_API_KEY: ${{ secrets.AT_API_KEY }}
+        run: |
+          python scripts/test_sms.py
