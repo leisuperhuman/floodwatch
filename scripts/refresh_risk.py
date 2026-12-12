@@ -33,15 +33,15 @@ def compute(daily, hourly):
     rain14 = np.array(daily.get("precipitation_sum", [0] * 14), dtype=float)
     rain7 = float(rain14[:7].sum())
 
-    # --- FUTURE RAIN (Next 3 days) ---
+    # --- FUTURE RAIN (Next 14 days) ---
     today_str = datetime.date.today().isoformat()
     times = daily.get("time", [])
-    forecast_rain_3d = 0.0
+    forecast_rain_14d = 0.0
     try:
         today_idx = times.index(today_str)
-        # Sum the precipitation for the 3 days AFTER today
-        forecast_rain_3d = sum(
-            float(x) for x in daily.get("precipitation_sum", [0] * len(times))[today_idx + 1:today_idx + 4])
+        # Sum the precipitation for the 14 days AFTER today
+        forecast_rain_14d = sum(
+            float(x) for x in daily.get("precipitation_sum", [0] * len(times))[today_idx + 1:today_idx + 15])
     except ValueError:
         pass  # Default to 0.0 if date not found
 
@@ -57,7 +57,7 @@ def compute(daily, hourly):
         "level": level,
         "rain7": round(rain7, 1),
         "soil": round(soil_now, 3),
-        "forecast_rain_3d": round(forecast_rain_3d, 1)
+        "forecast_rain_14d": round(forecast_rain_14d, 1)
     }
 
 
@@ -74,25 +74,25 @@ with psycopg.connect(DATABASE_URL) as conn:
             updated_at TIMESTAMPTZ DEFAULT NOW()
         )
     """)
-    cur.execute("ALTER TABLE risk_cache ADD COLUMN IF NOT EXISTS forecast_rain_3d REAL;")
+    cur.execute("ALTER TABLE risk_cache ADD COLUMN IF NOT EXISTS forecast_rain_14d REAL;")
 
     for c in CATCHMENTS:
         try:
             data = fetch(c["lat"], c["lon"])
             risk = compute(data["daily"], data["hourly"])
 
-            # UPDATE: This now explicitly writes forecast_rain_3d to the database
             cur.execute("""
-                INSERT INTO risk_cache (catchment_id, score, level, rain7, soil, forecast_rain_3d, updated_at)
+                INSERT INTO risk_cache (catchment_id, score, level, rain7, soil, forecast_rain_14d, updated_at)
                 VALUES (%s, %s, %s, %s, %s, %s, NOW())
                 ON CONFLICT (catchment_id) DO UPDATE SET
                     score=EXCLUDED.score, level=EXCLUDED.level,
                     rain7=EXCLUDED.rain7, soil=EXCLUDED.soil,
-                    forecast_rain_3d=EXCLUDED.forecast_rain_3d,
+                    forecast_rain_14d=EXCLUDED.forecast_rain_14d,
                     updated_at=NOW()
-            """, (c["id"], risk["score"], risk["level"], risk["rain7"], risk["soil"], risk["forecast_rain_3d"]))
+            """, (c["id"], risk["score"], risk["level"], risk["rain7"], risk["soil"], risk["forecast_rain_14d"]))
 
-            print(f"✓ {c['id']}: {risk['level']} | Past: {risk['rain7']}mm | FUTURE: {risk['forecast_rain_3d']}mm")
+            print(
+                f"✓ {c['id']}: {risk['level']} | Past: {risk['rain7']}mm | 14-DAY FORECAST: {risk['forecast_rain_14d']}mm")
         except Exception as e:
             print(f"✗ {c['id']}: Failed - {e}")
 
