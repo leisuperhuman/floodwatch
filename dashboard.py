@@ -1,6 +1,5 @@
 import streamlit as st
 import requests
-import datetime
 
 # --- CONFIGURATION ---
 API_URL = "https://floodwatch-wnnd.onrender.com"
@@ -112,7 +111,7 @@ if not catchments:
 selected_id = st.sidebar.selectbox(
     t["select_area"],
     [c['id'] for c in catchments],
-    format_func=lambda x: next((c['name'] for c in catchments if c['id'] == x), x)
+    format_func=lambda x: next((c.get('name', x) for c in catchments if c['id'] == x), x)  # <-- Fixed crash here too!
 )
 
 # Main Content Area

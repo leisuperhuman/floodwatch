@@ -105,8 +105,12 @@ if not catchments:
     st.error("Cannot connect to server. If the API is sleeping, please wait 1 minute and refresh the page.")
     st.stop()
 
-selected_id = st.selectbox(t["select_area"], [c['id'] for c in catchments],
-                           format_func=lambda x: next((c['name'] for c in catchments if c['id'] == x), x))
+# Use .get('name') to prevent crashing if the 'name' key is missing
+selected_id = st.selectbox(
+    t["select_area"],
+    [c['id'] for c in catchments],
+    format_func=lambda x: next((c.get('name', x) for c in catchments if c['id'] == x), x)
+)
 
 if selected_id:
     with st.spinner(t["checking"]):
